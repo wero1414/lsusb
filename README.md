@@ -1,17 +1,46 @@
-lsusb command for Mac OS X
-==========================
+lsusb command for macOS
+=======================
 
-This is an utility to easily list USB devices in Mac OS X, just like the `lsusb` command in Linux. It leverages the data from the `system_profiler SPUSBDataType` built-in command available in Mac. You can type `lsusb -v` to get the unmodified output of `system_profiler SPUSBDataType`.
+This is a utility to easily list USB devices on macOS, just like the `lsusb` command in Linux. It reads the data from the built-in `system_profiler` command (`SPUSBDataType` on macOS 15 and earlier, `SPUSBHostDataType` on macOS 26 Tahoe and later). On Tahoe and later, device numbers are read from the IORegistry (`ioreg`), since `system_profiler` no longer reports them. You can type `lsusb -v` to get the unmodified `system_profiler` output.
 
-To install, clone the repository and copy to a location available in your PATH, for example `sudo cp lsusb /usr/sbin`. You can also install it with [Homebrew](http://brew.sh):
+This is a fork of [jlhonora/lsusb](https://github.com/jlhonora/lsusb) with fixes for macOS 26 (Tahoe) and later.
+
+## Install ##
+
+With [Homebrew](https://brew.sh):
 
 ```
-brew update             && \
-brew tap jlhonora/lsusb && \
-brew install lsusb
+brew install wero1414/lsusb/lsusb
 ```
 
-Here's an output example:
+This conflicts with the `usbutils` and `lsusb` formulae, which also install an `lsusb` binary. If one of them is installed, unlink it first, for example `brew unlink usbutils`.
+
+To install by hand, clone the repository and copy the script to a directory in your PATH:
+
+```
+sudo mkdir -p /usr/local/bin /usr/local/share/man/man8
+sudo cp lsusb /usr/local/bin/
+sudo cp man/lsusb.8 /usr/local/share/man/man8/
+```
+
+Tree output on macOS 27 (`lsusb -t`):
+
+```
+/:  Bus 000.Dev 001: XHCI Root Hub USB 2.0 Simulation, 5000M
+   |__ Bus 000.Dev 008: USB2.1 Hub, 480M
+       |__ Bus 000.Dev 001: 4-Port USB 2.0 Hub, 480M
+           |__ Bus 000.Dev 003: 4-Port USB 2.0 Hub, 480M
+               |__ Bus 000.Dev 005: Higround Base 65 Performance, 12M
+               |__ Bus 000.Dev 006: USB Receiver, 12M
+           |__ Bus 000.Dev 004: HackRF One, 480M
+       |__ Bus 000.Dev 002: Billboard, 12M
+/:  Bus 001.Dev 001: XHCI Root Hub USB 2.0 Simulation, 5000M
+   |__ Bus 001.Dev 001: Brio 500, 480M
+/:  Bus 002.Dev 001: XHCI Root Hub USB 2.0 Simulation, 5000M
+   |__ Bus 002.Dev 001: XIAO RP2040, 12M
+```
+
+Output example from an older macOS release:
 
 ```
 Bus 036 Device 003: ID 04e8:6860 Samsung Electronics Co., Ltd. SAMSUNG_Android  Serial: 323062d3f6738057
