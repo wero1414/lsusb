@@ -48,7 +48,7 @@ parse ()  {
 	name=`echo "$device" | egrep ":$" | tail -1 | sed -e 's/^ *//g' -e 's/ *:$//g'`
 
 	# Get the speed
-	speed=`echo "$device" | egrep "Speed: " | awk -F':' '{print $2}' | sed 's/^ *[^0-9]*//g; s/ *$//; s/b\/sec$//; s/ //g'`
+	speed=`echo "$device" | egrep "Speed: " | awk -F':' '{print $2}' | sed 's/^ *[^0-9]*//g; s/ *$//; s/b\/sec$//; s/b\/s$//; s/ //g'`
 
 	# Get the PID, trim at the end
 	PID=`echo "$device" | egrep "Product ID" | awk -F':' '{print $2}' | sed -e 's/0x//; s/^ *//g' -e 's/ *$//g'`
@@ -61,11 +61,11 @@ parse ()  {
 	manufacturer=`echo "$device" | grep "Manufacturer: " | awk -F':' '{print $2}'`
 	if [ -z "$manufacturer" ]; then
 		# Get the manufacturer string from the Vendor ID
-		manufacturer=`echo "$VID_all" | cut -d ' ' -f 2- | sed 's/^ *//; s/ *$//'`
+		manufacturer=`echo "$VID_all" | cut -s -d ' ' -f 2- | sed 's/^ *//; s/ *$//'`
 	fi
 
 	# Get the Location Id
-	location=`echo "$device" | egrep -A7 "$name" | egrep "Location ID" | tail -1 | sed -e 's/Location ID://; s/^ *//g; s/ *$//g;'`
+	location=`echo "$device" | egrep "Location ID" | head -1 | sed -e 's/Location ID://; s/^ *//g; s/ *$//g;'`
 
 	# Get the bus number. It's the first two hex digits of the Location ID.
 	# We'll convert to decimal later
@@ -73,8 +73,12 @@ parse ()  {
 
 	# Get the device number. It's after the '/' in the Location ID, already decimal.
 	# Tahoe breaks this format, and we don't have a device number.
-	device_num=`echo "$location" | awk -F'/' '{print $2}'`
-	device_num=`printf "%0*d" 3 "$device_num"`
+	device_num=`echo "$location" | awk -F'/' '{print $2}' | sed 's/ //g'`
+	# Tahoe and later: look up the USB address in the IORegistry by Location ID.
+	if [ -z "$device_num" ] && [ -n "$location" ]; then
+		device_num=`awk -v l="$((location))" '$1 == l { print $2; exit }' <<<"$usb_addr_map"`
+	fi
+	device_num=`printf "%0*d" 3 "${device_num:-0}"`
 
 	# Strip off the excess from LocationID for sorting tree.
 	locationID=`echo "$location" | awk -F'/' '{print $1}'`
@@ -86,10 +90,14 @@ parse ()  {
 		fi
 
 		# Get the bus number, in hexadecimal. We'll convert to decimal later.
-		bus_num=`echo "$device" | egrep "Bus Number" | sed -e 's/Bus Number://' -e 's/0x//; s/^ *//g' -e 's/ *$//g'`
-
-		# Create a fake Location ID for sorting purposes, following the model.
-		locationID="0x${bus_num}000000"
+		# Tahoe and later have no "Bus Number" line; the bus number and
+		# Location ID already taken from "Location ID" above are used instead.
+		hub_bus_num=`echo "$device" | egrep "Bus Number" | sed -e 's/Bus Number://' -e 's/0x//; s/^ *//g' -e 's/ *$//g'`
+		if [ -n "$hub_bus_num" ]; then
+			bus_num="$hub_bus_num"
+			# Create a fake Location ID for sorting purposes, following the model.
+			locationID="0x${bus_num}000000"
+		fi
 
 		# Device Number is always 1.
 		device_num="001"
@@ -193,9 +201,24 @@ setup () {
 		rawlog=$(verbose)
 	fi
 
+	# Map of "locationID USB-Address" (decimal) from the IORegistry, used for
+	# device numbers on Tahoe and later where system_profiler omits them.
+	if [ -z "$ioreglog" ]; then
+		ioreglog=$(ioreg -p IOUSB -l -w0 2>/dev/null)
+	fi
+	usb_addr_map=`awk '
+		function flush() { if (loc != "" && addr != "") print loc, addr; loc = ""; addr = "" }
+		/\+-o / { flush() }
+		/"locationID" = / { loc = $NF }
+		/"USB Address" = / { addr = $NF }
+		END { flush() }' <<<"$ioreglog"`
+
 	# Change the IFS to #, backup the current one.
 	OIFS=$IFS
 	IFS="#"
+
+	# Records are split by unquoted expansion; disable pathname expansion.
+	set -f
 
 	# Default exit code is failure, but if we match anything this will change to success.
 	exitcode=1
@@ -206,12 +229,16 @@ setup () {
 
 cleanup () {
 	IFS=$OIFS
+	set +f
 	exit $exitcode
 }
 
 get_devices() {
+	# One record per entry header (a line ending in ':'), each followed by
+	# '#'. Only entries with a Product ID are devices; buses come from
+	# get_buses.
 	<<<"$rawlog" sed -e '/:$/i\
-#'
+#' | awk 'BEGIN { RS = "#" } /Product ID:/ { printf "%s#", $0 }'
 }
 
 get_buses() {
@@ -229,7 +256,7 @@ buildtreeline () {
 # So we start each line with the LocationID for sorting purposes, then append the rest of the line as we want it
 # Later, we'll do the sort, then strip off the LocationID for display purposes
 
-	spaces=`echo "$locationID" | sed 's/^0x...//; s/0//g; s/./ /g; s/.*/&&&&/'`
+	spaces=`echo "$locationID" | sed 's/^0x..//; s/0//g; s/./ /g; s/.*/&&&&/'`
 	if [ ${#spaces} -eq 0 ]; then
 		spaces=" /:  "
 	else
@@ -242,7 +269,7 @@ tree () {
 	setup
 	treeflag="yes"
 
-	for device in "$(get_devices)"
+	for device in $(get_devices)
 	do
 		# Skip null device lines
 		if [ "${#device}" -ne 1 ]; then
@@ -252,7 +279,7 @@ tree () {
 		fi
 	done
 
-	for device in "$(get_buses)"
+	for device in $(get_buses)
 	do
 		parse
 		buildtreeline
@@ -327,7 +354,7 @@ setup
 # will not be interfered
 
 # Iterate over each entry
-for device in "$(get_devices)"
+for device in $(get_devices)
 do
 	parse
 	if [ $? -eq 0 ]; then
@@ -336,7 +363,7 @@ do
 	fi
 done
 
-for device in "$(get_buses)"
+for device in $(get_buses)
 do
 	parse
 	if [ $? -eq 0 ]; then
